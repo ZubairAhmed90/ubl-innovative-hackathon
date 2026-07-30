@@ -1,0 +1,13 @@
+# Backend-specific (root .gitignore also covers these)
+node_modules/
+dist/
+data/
+*.sqlite
+*.sqlite-journal
+*.db
+.env
+.env.*
+!.env.example
+*.log
+coverage/
+*.tsbuildinfo

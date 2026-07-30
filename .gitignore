@@ -1,0 +1,77 @@
+# HisaabAI UBL — Expo app + NestJS backend
+
+# --- Dependencies ---
+node_modules/
+**/node_modules/
+
+# --- Expo / React Native ---
+.expo/
+.expo-shared/
+dist/
+web-build/
+expo-env.d.ts
+.metro-health-check*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+.kotlin/
+
+# Generated native projects (prebuild)
+/ios
+/android
+
+# --- NestJS backend ---
+backend/dist/
+backend/data/
+backend/*.sqlite
+backend/*.sqlite-journal
+backend/**/*.db
+backend/coverage/
+backend/.nest/
+
+# SQLite / local DB artifacts anywhere
+*.sqlite
+*.sqlite-journal
+*.db
+
+# --- Env & secrets ---
+.env
+.env.*
+!.env.example
+!.env*.example
+*.pem
+
+# --- Logs & debug ---
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.log
+logs/
+
+# --- TypeScript / build ---
+*.tsbuildinfo
+*.tsbuildinfo.*
+coverage/
+.nyc_output/
+
+# --- IDE / OS ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example
+*.swp
+*.swo
+
+# --- EAS / Expo cloud ---
+.eas/
+
+# --- Test / temp ---
+tmp/
+temp/
+*.tmp
+*.bak
