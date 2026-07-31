@@ -11,7 +11,10 @@ class DatabaseService {
   }
 
   onModuleInit() {
-    const dataDir = path.join(process.cwd(), 'data');
+    const dataDir =
+      process.env.DATA_DIR && String(process.env.DATA_DIR).trim()
+        ? path.resolve(String(process.env.DATA_DIR).trim())
+        : path.join(process.cwd(), 'data');
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
@@ -28,8 +31,21 @@ class DatabaseService {
     }
     const schema = fs.readFileSync(schemaPath, 'utf8');
     this.db.exec(schema);
-
+    this.migrate();
     seedIfEmpty(this.db);
+  }
+
+  migrate() {
+    const cols = this.db.prepare('PRAGMA table_info(users)').all();
+    const names = cols.map((c) => c.name);
+    if (!names.includes('search_radius_meters')) {
+      this.db.exec(
+        'ALTER TABLE users ADD COLUMN search_radius_meters INTEGER NOT NULL DEFAULT 2000'
+      );
+    }
+    if (!names.includes('email')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN email TEXT');
+    }
   }
 
   getDb() {

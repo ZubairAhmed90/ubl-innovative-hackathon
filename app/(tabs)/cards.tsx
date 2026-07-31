@@ -16,6 +16,7 @@ import { Button } from '../../components/ui/Button';
 import { theme } from '../../constants/theme';
 import { formatRadius } from '../../lib/distance';
 import { api } from '../../lib/api';
+import { persistRemoveCard } from '../../lib/dbSync';
 import { useAppStore } from '../../store/useAppStore';
 
 export default function CardsScreen() {
@@ -51,11 +52,14 @@ export default function CardsScreen() {
         style: 'destructive',
         onPress: async () => {
           try {
-            await api.removeCard(cardId);
-          } catch {
-            // local remove still ok for demo
+            await persistRemoveCard(cardId);
+            removeUploadedCard(cardId);
+          } catch (error: any) {
+            Alert.alert(
+              'Could not remove',
+              error?.message || 'Could not remove this card. Please try again.'
+            );
           }
-          removeUploadedCard(cardId);
         },
       },
     ]);

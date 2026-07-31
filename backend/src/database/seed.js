@@ -1,6 +1,7 @@
 function seedIfEmpty(db) {
   const row = db.prepare('SELECT COUNT(*) AS count FROM banks').get();
   if (row.count > 0) {
+    seedRedemptionsIfEmpty(db);
     return;
   }
 
@@ -101,6 +102,66 @@ function seedIfEmpty(db) {
     'Zara Ahmed',
     12,
     2028
+  );
+
+  const insertRedemption = db.prepare(
+    'INSERT INTO redemptions (id, user_id, offer_id, amount_saved, created_at) VALUES (?, ?, ?, ?, ?)'
+  );
+  insertRedemption.run(
+    'red-1',
+    'user-zara',
+    'cafe-flo',
+    840,
+    '2026-07-12 14:20:00'
+  );
+  insertRedemption.run(
+    'red-2',
+    'user-zara',
+    'fuel-go',
+    400,
+    '2026-07-09 10:05:00'
+  );
+  insertRedemption.run(
+    'red-3',
+    'user-zara',
+    'glow-spa',
+    2400,
+    '2026-07-05 16:40:00'
+  );
+}
+
+function seedRedemptionsIfEmpty(db) {
+  const user = db.prepare('SELECT id FROM users WHERE id = ?').get('user-zara');
+  if (!user) return;
+
+  const count = db
+    .prepare('SELECT COUNT(*) AS count FROM redemptions WHERE user_id = ?')
+    .get('user-zara');
+  if (count.count > 0) return;
+
+  const insertRedemption = db.prepare(
+    'INSERT INTO redemptions (id, user_id, offer_id, amount_saved, created_at) VALUES (?, ?, ?, ?, ?)'
+  );
+  insertRedemption.run(
+    'red-1',
+    'user-zara',
+    'cafe-flo',
+    840,
+    '2026-07-12 14:20:00'
+  );
+  insertRedemption.run(
+    'red-2',
+    'user-zara',
+    'fuel-go',
+    400,
+    '2026-07-09 10:05:00'
+  );
+  insertRedemption.run(
+    'red-3',
+    'user-zara',
+    'glow-spa',
+    2400,
+    '2026-07-05 16:40:00'
   );
 }
 

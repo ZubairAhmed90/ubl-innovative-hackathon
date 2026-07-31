@@ -18,6 +18,7 @@ import { DEMO_COORDS, theme } from '../../constants/theme';
 import { banks } from '../../data/banks';
 import { offers as localOffers } from '../../data/offers';
 import { distanceMeters as haversineMeters, formatDistance, formatRadius } from '../../lib/distance';
+import { applyOfferFilters } from '../../lib/offerFilters';
 import { api } from '../../lib/api';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -37,12 +38,16 @@ type PersonalizedOffer = {
   discountPercent: number;
   bankName: string;
   bankColor: string;
+  bestBankId?: string;
   requiredTier: string;
   icon: string;
   distanceMeters: number;
   estimatedSave: number;
   matchedCard: { name: string; tier: string; last4: string };
   area: string;
+  sponsored?: boolean;
+  openNow?: boolean;
+  validUntil?: string;
 };
 
 const FALLBACK_CATEGORIES: Category[] = [
@@ -74,10 +79,19 @@ export default function ExploreScreen() {
   const setSelectedCategory = useAppStore((s) => s.setSelectedCategory);
   const setUserProfile = useAppStore((s) => s.setUserProfile);
   const setUploadedCards = useAppStore((s) => s.setUploadedCards);
+  const offerFilters = useAppStore((s) => s.offerFilters) || {
+    sortBy: 'distance' as const,
+    eligibleOnly: false,
+    expiringSoon: false,
+    featuredOnly: false,
+    bankId: null as string | null,
+  };
+  const interests = useAppStore((s) => s.interests) || [];
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [offers, setOffers] = useState<PersonalizedOffer[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -101,6 +115,7 @@ export default function ExploreScreen() {
             discountPercent: o.discountPercent,
             bankName: bank?.name || o.bestBankId,
             bankColor: bank?.color || theme.colors.navy,
+            bestBankId: o.bestBankId,
             requiredTier: card?.tier || 'classic',
             icon: o.icon,
             distanceMeters: Math.round(
@@ -120,6 +135,9 @@ export default function ExploreScreen() {
               last4: card?.last4 || '0000',
             },
             area: o.area,
+            sponsored: o.sponsored,
+            openNow: o.openNow,
+            validUntil: o.validUntil,
           };
         })
         .filter((o) => !categoryId || o.categoryId === categoryId);
@@ -130,14 +148,26 @@ export default function ExploreScreen() {
   const load = useCallback(
     async (categoryId?: string | null) => {
       try {
-        const [dashboard, personalized, profile, cards] = await Promise.all([
-          api.getCategoryDashboard(),
-          api.getPersonalizedOffers(categoryId || undefined),
-          api.getProfile().catch(() => null),
-          api.getUserCards().catch(() => null),
-        ]);
+        const [dashboard, personalized, profile, cards, categories] =
+          await Promise.all([
+            api.getCategoryDashboard(),
+            api.getPersonalizedOffers(categoryId || undefined, searchRadiusMeters),
+            api.getProfile().catch(() => null),
+            api.getUserCards().catch(() => null),
+            api.getCategories().catch(() => null),
+          ]);
         setOffline(false);
-        setCategories(dashboard as Category[]);
+        const dash = Array.isArray(dashboard) ? dashboard : [];
+        setCategories(
+          dash.length
+            ? (dash as Category[])
+            : Array.isArray(categories)
+              ? (categories as Category[]).map((c) => ({
+                  ...c,
+                  matchingOfferCount: 0,
+                }))
+              : []
+        );
         setOffers((personalized as { offers?: PersonalizedOffer[] }).offers || []);
         if (Array.isArray(cards)) {
           setUploadedCards(cards as Parameters<typeof setUploadedCards>[0]);
@@ -170,11 +200,19 @@ export default function ExploreScreen() {
         setRefreshing(false);
       }
     },
-    [buildLocalOffers, setUploadedCards, setUserProfile]
+    [buildLocalOffers, searchRadiusMeters, setUploadedCards, setUserProfile]
   );
 
   useFocusEffect(
     useCallback(() => {
+      const fromRadar = useAppStore.getState().selectedCategoryId;
+      if (fromRadar) {
+        setSelectedCategoryId(fromRadar);
+        useAppStore.getState().setSelectedCategory(null);
+        setLoading(true);
+        load(fromRadar);
+        return;
+      }
       setLoading(true);
       load(selectedCategoryId);
     }, [load, selectedCategoryId])
@@ -188,8 +226,11 @@ export default function ExploreScreen() {
     load(next);
   };
 
-  const visibleOffers = offers.filter(
-    (o) => (o.distanceMeters ?? 0) <= searchRadiusMeters
+  const linkedBankIds = new Set(uploadedCards.map((c) => c.bankId));
+  const visibleOffers = applyOfferFilters(
+    offers.filter((o) => (o.distanceMeters ?? 0) <= searchRadiusMeters),
+    offerFilters,
+    { linkedBankIds, interests }
   );
 
   return (
@@ -210,14 +251,87 @@ export default function ExploreScreen() {
         contentContainerStyle={styles.content}
         ListHeaderComponent={
           <FadeIn>
-            <Text style={styles.caption}>Dashboard</Text>
-            <Text style={styles.title}>Offers for your cards</Text>
+            <View style={styles.titleRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.caption}>Nearby offer map</Text>
+                <Text style={styles.title}>Offers for your cards</Text>
+              </View>
+              <Pressable
+                style={styles.filterBtn}
+                onPress={() => router.push('/filters')}
+              >
+                <Feather name="sliders" size={16} color={theme.colors.navy} />
+                <Text style={styles.filterText}>Filters</Text>
+              </Pressable>
+            </View>
             <Text style={styles.sub}>
               Based on {uploadedCards[0]?.cardName || 'your linked cards'}
               {currentUser.area ? ` · ${currentUser.area}` : ''}
               {` · within ${formatRadius(searchRadiusMeters)}`}
-              {offline ? ' · offline demo' : ''}
             </Text>
+
+            <View style={styles.modeRow}>
+              <Pressable
+                style={[styles.modeChip, viewMode === 'list' && styles.modeChipActive]}
+                onPress={() => setViewMode('list')}
+              >
+                <Text
+                  style={[
+                    styles.modeText,
+                    viewMode === 'list' && styles.modeTextActive,
+                  ]}
+                >
+                  List
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modeChip, viewMode === 'map' && styles.modeChipActive]}
+                onPress={() => setViewMode('map')}
+              >
+                <Text
+                  style={[
+                    styles.modeText,
+                    viewMode === 'map' && styles.modeTextActive,
+                  ]}
+                >
+                  Map
+                </Text>
+              </Pressable>
+            </View>
+
+            {viewMode === 'map' ? (
+              <View style={styles.mapBoard}>
+                {[40, 80, 120, 160].map((top) => (
+                  <View key={`h-${top}`} style={[styles.mapLineH, { top }]} />
+                ))}
+                {visibleOffers.slice(0, 8).map((offer, index) => (
+                  <Pressable
+                    key={offer.id}
+                    style={[
+                      styles.mapPin,
+                      {
+                        top: 28 + (index % 4) * 36,
+                        left: 24 + (index % 5) * 52,
+                      },
+                    ]}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/offer/[id]',
+                        params: { id: offer.id },
+                      })
+                    }
+                  >
+                    <Text style={styles.mapPinEmoji}>{offer.icon}</Text>
+                    <View style={styles.mapPinBadge}>
+                      <Text style={styles.mapPinText}>{offer.discountPercent}%</Text>
+                    </View>
+                  </Pressable>
+                ))}
+                <Text style={styles.mapHint}>
+                  Pins · distance · eligible card · open now
+                </Text>
+              </View>
+            ) : null}
 
             <Pressable
               style={styles.uploadCta}
@@ -291,6 +405,8 @@ export default function ExploreScreen() {
                     <Text style={styles.meta}>
                       {item.categoryName} ·{' '}
                       {formatDistance(item.distanceMeters)} · {item.area}
+                      {item.openNow === false ? ' · Closed' : ' · Open now'}
+                      {item.sponsored ? ' · Sponsored' : ''}
                     </Text>
                     <View style={styles.matchRow}>
                       <View
@@ -351,6 +467,11 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.colors.background },
   content: { padding: theme.spacing[20], paddingBottom: 40 },
   caption: { ...theme.typography.caption, fontWeight: '500' },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
   title: {
     fontSize: 26,
     fontWeight: '800',
@@ -358,10 +479,86 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
     marginTop: 2,
   },
+  filterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    backgroundColor: theme.colors.softBlue,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: theme.radius.pill,
+  },
+  filterText: { color: theme.colors.navy, fontWeight: '700', fontSize: 12 },
   sub: {
     ...theme.typography.subtitle,
     marginTop: theme.spacing[8],
     lineHeight: 21,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: theme.spacing[12],
+  },
+  modeChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: theme.radius.pill,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+  },
+  modeChipActive: {
+    borderColor: theme.colors.navy,
+    backgroundColor: theme.colors.softBlue,
+  },
+  modeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
+  },
+  modeTextActive: { color: theme.colors.navy },
+  mapBoard: {
+    marginTop: theme.spacing[12],
+    height: 200,
+    borderRadius: theme.radius.lg,
+    backgroundColor: '#dce8f4',
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    overflow: 'hidden',
+  },
+  mapLineH: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 1,
+    backgroundColor: 'rgba(26,74,138,0.08)',
+  },
+  mapPin: {
+    position: 'absolute',
+    alignItems: 'center',
+  },
+  mapPinEmoji: { fontSize: 20 },
+  mapPinBadge: {
+    marginTop: 2,
+    backgroundColor: theme.colors.navy,
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  mapPinText: {
+    color: theme.colors.surface,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  mapHint: {
+    position: 'absolute',
+    bottom: 10,
+    left: 12,
+    right: 12,
+    fontSize: 11,
+    fontWeight: '600',
+    color: theme.colors.navy,
   },
   uploadCta: {
     flexDirection: 'row',

@@ -15,12 +15,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FadeIn } from '../components/FadeIn';
+import { CardScanner, type ScannedCardResult } from '../components/CardScanner';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { banks as localBanks } from '../data/banks';
 import { productsForBank } from '../data/cardProducts';
 import { theme } from '../constants/theme';
 import { api } from '../lib/api';
+import { persistCardUpload } from '../lib/dbSync';
 import { useAppStore } from '../store/useAppStore';
 
 type Bank = {
@@ -63,11 +65,13 @@ function finishNavigation(returnTo?: string) {
 
 export default function UploadCardScreen() {
   const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
-  const upsertUploadedCard = useAppStore((s) => s.upsertUploadedCard);
+  const currentUser = useAppStore((s) => s.currentUser);
 
   const [step, setStep] = useState<Step>('bank');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannedBadge, setScannedBadge] = useState(false);
   const [banks, setBanks] = useState<Bank[]>([]);
   const [products, setProducts] = useState<CardProduct[]>([]);
   const [selectedBank, setSelectedBank] = useState<Bank | null>(null);
@@ -75,9 +79,22 @@ export default function UploadCardScreen() {
     null
   );
   const [cardNumber, setCardNumber] = useState('');
-  const [holderName, setHolderName] = useState('Zara Ahmed');
+  const [holderName, setHolderName] = useState(currentUser.name || 'Zara Ahmed');
   const [expiryMonth, setExpiryMonth] = useState('12');
   const [expiryYear, setExpiryYear] = useState('2028');
+
+  const onScanned = (result: ScannedCardResult) => {
+    setCardNumber(result.cardNumber);
+    setHolderName(result.holderName);
+    setExpiryMonth(result.expiryMonth);
+    setExpiryYear(result.expiryYear);
+    setScannedBadge(true);
+    setScannerOpen(false);
+    Alert.alert(
+      'Card scanned',
+      `•••• ${result.cardNumber.replace(/\D/g, '').slice(-4)} detected. Review and tap Upload to add this card.`
+    );
+  };
 
   useEffect(() => {
     (async () => {
@@ -122,54 +139,28 @@ export default function UploadCardScreen() {
 
     setSaving(true);
     try {
-      const card = (await api.uploadCard({
+      const card = await persistCardUpload({
         bankId: selectedBank.id,
         cardProductId: selectedProduct.id,
         cardNumber: cardNumber.trim(),
         holderName: holderName.trim(),
         expiryMonth: Number(expiryMonth),
         expiryYear: Number(expiryYear),
-      })) as {
-        cardName: string;
-        last4: string;
-        id: string;
-        bankId: string;
-        cardProductId: string;
-        holderName: string;
-        expiryMonth: number;
-        expiryYear: number;
-        tier: string;
-        network: string;
-        bankName: string;
-        bankColor: string;
-      };
-      upsertUploadedCard(card);
-      Alert.alert(
-        'Card uploaded',
-        `${card.cardName} •••• ${card.last4} is ready for personalized offers.`,
-        [{ text: 'OK', onPress: () => finishNavigation(returnTo) }]
-      );
-    } catch {
-      const last4 = cardNumber.replace(/\D/g, '').slice(-4) || '0000';
-      const localCard = {
-        id: `local-${Date.now()}`,
-        bankId: selectedBank.id,
-        cardProductId: selectedProduct.id,
-        last4,
-        holderName: holderName.trim(),
-        expiryMonth: Number(expiryMonth) || 12,
-        expiryYear: Number(expiryYear) || 2028,
         cardName: selectedProduct.name,
         tier: selectedProduct.tier,
         network: selectedProduct.network,
         bankName: selectedBank.name,
         bankColor: selectedBank.color,
-      };
-      upsertUploadedCard(localCard);
+      });
       Alert.alert(
         'Card linked',
-        `${localCard.cardName} •••• ${last4} saved for demo.`,
+        `${card.cardName} •••• ${card.last4} is ready for personalized offers.`,
         [{ text: 'OK', onPress: () => finishNavigation(returnTo) }]
+      );
+    } catch (error: any) {
+      Alert.alert(
+        'Could not link card',
+        error?.message || 'Unable to add this card. Please try again.'
       );
     } finally {
       setSaving(false);
@@ -302,12 +293,42 @@ export default function UploadCardScreen() {
                 </Text>
               </Pressable>
 
+              <Pressable
+                style={styles.scanCta}
+                onPress={() => setScannerOpen(true)}
+              >
+                <View style={styles.scanIcon}>
+                  <Feather name="camera" size={20} color={theme.colors.navy} />
+                </View>
+                <View style={styles.scanCopy}>
+                  <Text style={styles.scanTitle}>Scan card with camera</Text>
+                  <Text style={styles.scanSub}>
+                    Auto-fill number, name & expiry
+                  </Text>
+                </View>
+                <Feather
+                  name="chevron-right"
+                  size={18}
+                  color={theme.colors.navy}
+                />
+              </Pressable>
+
+              {scannedBadge ? (
+                <View style={styles.scannedPill}>
+                  <Feather name="check-circle" size={14} color={theme.colors.teal} />
+                  <Text style={styles.scannedText}>Filled from scan</Text>
+                </View>
+              ) : null}
+
               <Card style={styles.formCard}>
                 <Text style={styles.label}>CARD HOLDER</Text>
                 <TextInput
                   style={styles.input}
                   value={holderName}
-                  onChangeText={setHolderName}
+                  onChangeText={(v) => {
+                    setScannedBadge(false);
+                    setHolderName(v);
+                  }}
                   placeholder="Name on card"
                   placeholderTextColor={theme.colors.textMuted}
                 />
@@ -316,7 +337,10 @@ export default function UploadCardScreen() {
                 <TextInput
                   style={styles.input}
                   value={cardNumber}
-                  onChangeText={(v) => setCardNumber(formatCardNumber(v))}
+                  onChangeText={(v) => {
+                    setScannedBadge(false);
+                    setCardNumber(formatCardNumber(v));
+                  }}
                   placeholder="4111 1111 1111 4821"
                   placeholderTextColor={theme.colors.textMuted}
                   keyboardType="number-pad"
@@ -332,7 +356,10 @@ export default function UploadCardScreen() {
                     <TextInput
                       style={styles.input}
                       value={expiryMonth}
-                      onChangeText={setExpiryMonth}
+                      onChangeText={(v) => {
+                        setScannedBadge(false);
+                        setExpiryMonth(v.replace(/\D/g, '').slice(0, 2));
+                      }}
                       keyboardType="number-pad"
                       maxLength={2}
                       placeholder="MM"
@@ -344,7 +371,10 @@ export default function UploadCardScreen() {
                     <TextInput
                       style={styles.input}
                       value={expiryYear}
-                      onChangeText={setExpiryYear}
+                      onChangeText={(v) => {
+                        setScannedBadge(false);
+                        setExpiryYear(v.replace(/\D/g, '').slice(0, 4));
+                      }}
                       keyboardType="number-pad"
                       maxLength={4}
                       placeholder="YYYY"
@@ -359,6 +389,15 @@ export default function UploadCardScreen() {
                 loading={saving}
                 onPress={onSubmit}
                 style={styles.submit}
+              />
+
+              <CardScanner
+                visible={scannerOpen}
+                bankName={selectedBank?.name}
+                network={selectedProduct?.network}
+                holderHint={currentUser.name || holderName}
+                onClose={() => setScannerOpen(false)}
+                onScanned={onScanned}
               />
             </FadeIn>
           ) : null}
@@ -445,6 +484,52 @@ const styles = StyleSheet.create({
   },
   changeLink: { marginBottom: theme.spacing[8] },
   changeText: { color: theme.colors.blue, fontWeight: '600' },
+  scanCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing[12],
+    backgroundColor: theme.colors.softBlue,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1.5,
+    borderColor: theme.colors.navy,
+    padding: theme.spacing[12],
+    marginBottom: theme.spacing[12],
+  },
+  scanIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: theme.colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scanCopy: { flex: 1 },
+  scanTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: theme.colors.navy,
+  },
+  scanSub: {
+    ...theme.typography.caption,
+    marginTop: 2,
+    color: theme.colors.blue,
+  },
+  scannedPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: theme.colors.softTeal,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: theme.radius.pill,
+    marginBottom: theme.spacing[8],
+  },
+  scannedText: {
+    color: theme.colors.teal,
+    fontWeight: '700',
+    fontSize: 12,
+  },
   formCard: { gap: theme.spacing[8] },
   label: {
     ...theme.typography.caption,

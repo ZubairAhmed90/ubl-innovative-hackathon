@@ -16,21 +16,43 @@ import { LogoBars } from '../../components/LogoBars';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { theme } from '../../constants/theme';
+import { loginToDeviceCache } from '../../lib/localAuth';
 import { useAppStore } from '../../store/useAppStore';
 
 export default function LoginScreen() {
   const [phone, setPhone] = useState('');
   const [focused, setFocused] = useState(false);
+  const [loading, setLoading] = useState(false);
   const setStorePhone = useAppStore((s) => s.setPhone);
 
-  const onSendOtp = () => {
+  const onContinue = async () => {
     const trimmed = phone.trim();
+    const digits = trimmed.replace(/\D/g, '');
     if (!trimmed) {
       Alert.alert('Enter your mobile number');
       return;
     }
+    if (digits.length < 10) {
+      Alert.alert(
+        'Invalid number',
+        'Enter a valid mobile number with at least 10 digits.'
+      );
+      return;
+    }
+
+    setLoading(true);
     setStorePhone(trimmed);
-    router.push({ pathname: '/(auth)/otp', params: { phone: trimmed } });
+    try {
+      await loginToDeviceCache(trimmed);
+      router.push('/(auth)/consent');
+    } catch (error: any) {
+      Alert.alert(
+        'Could not sign in',
+        error?.message || 'Please check your connection and try again.'
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -66,7 +88,16 @@ export default function LoginScreen() {
               />
             </View>
 
-            <Button label="Send OTP" onPress={onSendOtp} style={styles.sendBtn} />
+            <Text style={styles.demoHint}>
+              Enter the mobile number linked to your UBL Digital account.
+            </Text>
+
+            <Button
+              label="Continue"
+              loading={loading}
+              onPress={onContinue}
+              style={styles.sendBtn}
+            />
 
             <Text style={styles.legal}>
               By continuing you agree to our{' '}
@@ -181,6 +212,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.spacing[12],
     fontSize: 15,
     color: theme.colors.textPrimary,
+  },
+  demoHint: {
+    ...theme.typography.caption,
+    lineHeight: 17,
   },
   sendBtn: {
     marginTop: theme.spacing[8],

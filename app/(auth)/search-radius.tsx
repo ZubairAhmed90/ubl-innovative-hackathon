@@ -13,14 +13,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { FadeIn } from '../../components/FadeIn';
 import { Button } from '../../components/ui/Button';
 import { theme } from '../../constants/theme';
+import { persistRadius } from '../../lib/dbSync';
 import { formatRadius } from '../../lib/distance';
 import { useAppStore } from '../../store/useAppStore';
 
 const PRESETS = [
-  { label: '500 m', meters: 500, hint: 'Walking' },
   { label: '1 km', meters: 1000, hint: 'Nearby' },
-  { label: '2 km', meters: 2000, hint: 'Recommended' },
+  { label: '3 km', meters: 3000, hint: 'Recommended' },
   { label: '5 km', meters: 5000, hint: 'Wider area' },
+  { label: '10 km', meters: 10000, hint: 'City range' },
 ];
 
 export default function SearchRadiusScreen() {
@@ -36,13 +37,22 @@ export default function SearchRadiusScreen() {
     return selected || 2000;
   }, [custom, selected]);
 
-  const onContinue = () => {
+  const onContinue = async () => {
     if (!activeMeters || activeMeters < 100) {
       Alert.alert('Choose a radius', 'Pick a preset or enter at least 100 meters.');
       return;
     }
     setSearchRadius(activeMeters);
-    router.push('/(auth)/link-cards');
+    try {
+      await persistRadius(activeMeters);
+      router.push('/(auth)/link-cards');
+    } catch (error: any) {
+      Alert.alert(
+        'Could not update radius',
+        error?.message || 'Please try again.',
+        [{ text: 'OK', onPress: () => router.push('/(auth)/link-cards') }]
+      );
+    }
   };
 
   return (

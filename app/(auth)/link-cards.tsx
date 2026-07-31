@@ -1,5 +1,6 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FadeIn } from '../../components/FadeIn';
@@ -7,12 +8,55 @@ import { BankBadge } from '../../components/ui/BankBadge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { theme } from '../../constants/theme';
+import { api } from '../../lib/api';
+import { persistRemoveCard } from '../../lib/dbSync';
 import { useAppStore } from '../../store/useAppStore';
 
 export default function LinkCardsScreen() {
   const uploadedCards = useAppStore((s) => s.uploadedCards);
+  const setUploadedCards = useAppStore((s) => s.setUploadedCards);
   const removeUploadedCard = useAppStore((s) => s.removeUploadedCard);
   const hasLinked = uploadedCards.length > 0;
+  const [syncing, setSyncing] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      (async () => {
+        setSyncing(true);
+        try {
+          const cards = await api.getUserCards();
+          if (Array.isArray(cards)) {
+            setUploadedCards(cards as Parameters<typeof setUploadedCards>[0]);
+          }
+        } catch {
+          // keep local seeded/uploaded cards
+        } finally {
+          setSyncing(false);
+        }
+      })();
+    }, [setUploadedCards])
+  );
+
+  const onRemove = (cardId: string, label: string) => {
+    Alert.alert('Remove card', `Remove ${label}?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await persistRemoveCard(cardId);
+            removeUploadedCard(cardId);
+          } catch (error: any) {
+            Alert.alert(
+              'Could not remove',
+              error?.message || 'Could not remove this card. Please try again.'
+            );
+          }
+        },
+      },
+    ]);
+  };
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -20,7 +64,9 @@ export default function LinkCardsScreen() {
         <FadeIn>
           <Text style={styles.title}>Link your cards</Text>
           <Text style={styles.sub}>
-            Upload each card so we can match offers by bank and card tier
+            {syncing
+              ? 'Syncing cards from your account…'
+              : 'Upload each card so we can match offers by bank and card tier'}
           </Text>
         </FadeIn>
 
@@ -36,7 +82,7 @@ export default function LinkCardsScreen() {
                   </Text>
                 </View>
                 <Pressable
-                  onPress={() => removeUploadedCard(card.id)}
+                  onPress={() => onRemove(card.id, card.cardName)}
                   style={styles.removeBtn}
                   hitSlop={8}
                 >
@@ -87,7 +133,10 @@ export default function LinkCardsScreen() {
               : 'Upload a card to continue'
           }
           disabled={!hasLinked}
-          onPress={() => router.replace('/(tabs)')}
+          onPress={() => {
+            useAppStore.getState().completeOnboarding();
+            router.replace('/(tabs)');
+          }}
           style={styles.continueBtn}
         />
       </View>

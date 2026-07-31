@@ -6,12 +6,26 @@ CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   phone TEXT NOT NULL UNIQUE,
+  email TEXT,
   latitude REAL,
   longitude REAL,
   area TEXT,
   monthly_spend REAL DEFAULT 0,
+  search_radius_meters INTEGER NOT NULL DEFAULT 2000,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS otp_codes (
+  id TEXT PRIMARY KEY,
+  phone TEXT NOT NULL,
+  email TEXT,
+  code TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  consumed INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_otp_phone ON otp_codes(phone);
 
 CREATE TABLE IF NOT EXISTS banks (
   id TEXT PRIMARY KEY,
@@ -76,7 +90,22 @@ CREATE TABLE IF NOT EXISTS redemptions (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  screen TEXT,
+  offer_id TEXT,
+  read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_user_cards_user ON user_cards(user_id);
 CREATE INDEX IF NOT EXISTS idx_offers_bank ON offers(bank_id);
 CREATE INDEX IF NOT EXISTS idx_offers_category ON offers(category_id);
 CREATE INDEX IF NOT EXISTS idx_offers_tier ON offers(card_tier);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
+CREATE INDEX IF NOT EXISTS idx_redemptions_user ON redemptions(user_id);
+CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);

@@ -17,11 +17,37 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { theme } from '../../constants/theme';
 import { formatRadius } from '../../lib/distance';
-import { api } from '../../lib/api';
+import { api, setApiUserId } from '../../lib/api';
+import { persistRadius, persistRemoveCard, persistNotification } from '../../lib/dbSync';
 import { scheduleNearbyPurchaseDemo } from '../../lib/notifications';
 import { useAppStore } from '../../store/useAppStore';
 
 const RADIUS_PRESETS = [500, 1000, 2000, 5000];
+
+function SettingsLink({
+  icon,
+  label,
+  onPress,
+  last,
+}: {
+  icon: keyof typeof Feather.glyphMap;
+  label: string;
+  onPress: () => void;
+  last?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.linkRow, !last && styles.linkDivider]}
+    >
+      <View style={styles.infoIcon}>
+        <Feather name={icon} size={16} color={theme.colors.navy} />
+      </View>
+      <Text style={styles.linkLabel}>{label}</Text>
+      <Feather name="chevron-right" size={18} color={theme.colors.textMuted} />
+    </Pressable>
+  );
+}
 
 export default function SettingsScreen() {
   const currentUser = useAppStore((s) => s.currentUser);
@@ -30,6 +56,7 @@ export default function SettingsScreen() {
   const removeUploadedCard = useAppStore((s) => s.removeUploadedCard);
   const searchRadiusMeters = useAppStore((s) => s.searchRadiusMeters);
   const setSearchRadius = useAppStore((s) => s.setSearchRadius);
+  const logout = useAppStore((s) => s.logout);
   const [customRadius, setCustomRadius] = useState('');
   const [notifying, setNotifying] = useState(false);
 
@@ -51,9 +78,36 @@ export default function SettingsScreen() {
     setNotifying(true);
     try {
       await scheduleNearbyPurchaseDemo();
+      try {
+        const note = (await persistNotification({
+          title: 'Missed opportunity nearby',
+          body: 'You paid on a card that missed a better nearby deal. Open Savings to review.',
+          screen: 'savings',
+        })) as {
+          id?: string;
+          title?: string;
+          body?: string;
+          createdAt?: string;
+        };
+        useAppStore.getState().addNotification({
+          id: note.id,
+          title: note.title || 'Missed opportunity nearby',
+          body:
+            note.body ||
+            'You paid on a card that missed a better nearby deal.',
+          createdAt: note.createdAt || 'Just now',
+          screen: 'savings',
+        });
+      } catch (error: any) {
+        Alert.alert(
+          'Could not save alert',
+          error?.message ||
+            'The push was sent, but we could not update your inbox. Please try again.'
+        );
+      }
       Alert.alert(
-        'Demo notification queued',
-        'Leave the app or lock the screen briefly — the alert appears in ~2 seconds. Tap it to open Savings.'
+        'Alert scheduled',
+        'You will receive a nearby offer notification shortly.'
       );
     } catch {
       Alert.alert(
@@ -65,7 +119,7 @@ export default function SettingsScreen() {
     }
   };
 
-  const applyCustomRadius = () => {
+  const applyCustomRadius = async () => {
     const meters = Number(customRadius.replace(/\D/g, ''));
     if (!meters || meters < 100) {
       Alert.alert('Invalid radius', 'Enter at least 100 meters.');
@@ -73,6 +127,35 @@ export default function SettingsScreen() {
     }
     setSearchRadius(meters);
     setCustomRadius('');
+    try {
+      await persistRadius(meters);
+    } catch {
+      // already cached in store
+    }
+  };
+
+  const syncRadius = async (meters: number) => {
+    setSearchRadius(meters);
+    try {
+      await persistRadius(meters);
+    } catch {
+      // already cached in store
+    }
+  };
+
+  const onLogout = () => {
+    Alert.alert('Sign out', 'Are you sure you want to sign out?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign out',
+        style: 'destructive',
+        onPress: () => {
+          logout();
+          setApiUserId(null);
+          router.replace('/(auth)/login');
+        },
+      },
+    ]);
   };
 
   const onRemove = (cardId: string, label: string) => {
@@ -83,11 +166,14 @@ export default function SettingsScreen() {
         style: 'destructive',
         onPress: async () => {
           try {
-            await api.removeCard(cardId);
-          } catch {
-            // local remove still ok for demo
+            await persistRemoveCard(cardId);
+            removeUploadedCard(cardId);
+          } catch (error: any) {
+            Alert.alert(
+              'Could not remove',
+              error?.message || 'Could not remove this card. Please try again.'
+            );
           }
-          removeUploadedCard(cardId);
         },
       },
     ]);
@@ -105,11 +191,11 @@ export default function SettingsScreen() {
           <View style={styles.profileHeader}>
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>
-                {currentUser.name.slice(0, 1).toUpperCase()}
+                {(currentUser?.name || 'U').slice(0, 1).toUpperCase()}
               </Text>
             </View>
             <View>
-              <Text style={styles.title}>{currentUser.name}</Text>
+              <Text style={styles.title}>{currentUser?.name || 'Guest'}</Text>
               <Text style={styles.sub}>
                 {uploadedCards.length} linked card
                 {uploadedCards.length === 1 ? '' : 's'}
@@ -194,7 +280,7 @@ export default function SettingsScreen() {
               return (
                 <Pressable
                   key={meters}
-                  onPress={() => setSearchRadius(meters)}
+                  onPress={() => syncRadius(meters)}
                   style={[styles.radiusChip, active && styles.radiusChipActive]}
                 >
                   <Text
@@ -224,25 +310,60 @@ export default function SettingsScreen() {
           </View>
         </FadeIn>
 
+        <FadeIn delay={100}>
+          <Text style={styles.section}>Smart Spending</Text>
+          <Card style={styles.linkCard}>
+            <SettingsLink
+              icon="bell"
+              label="Notification settings"
+              onPress={() => router.push('/notification-settings')}
+            />
+            <SettingsLink
+              icon="heart"
+              label="Update interests"
+              onPress={() => router.push('/(auth)/interests')}
+            />
+            <SettingsLink
+              icon="alert-circle"
+              label="Missed-savings insights"
+              onPress={() => router.push('/missed-savings')}
+            />
+            <SettingsLink
+              icon="credit-card"
+              label="Better card opportunity"
+              onPress={() => router.push('/better-card')}
+              last
+            />
+          </Card>
+        </FadeIn>
+
         <FadeIn delay={130}>
-          <Text style={styles.section}>Demo tools</Text>
+          <Text style={styles.section}>Alerts</Text>
           <Card>
             <View style={styles.demoHeader}>
               <LogoBars size={0.7} />
               <Text style={styles.demoCopy}>
-                Simulate the missed-opportunity alert that would fire after a
-                card authorization in production.
+                Preview how a nearby offer alert appears after a card payment.
               </Text>
             </View>
             <Button
               label={
-                notifying ? 'Scheduling…' : 'Simulate a nearby purchase'
+                notifying ? 'Sending…' : 'Preview nearby offer alert'
               }
               loading={notifying}
               onPress={simulateNearbyPurchase}
               style={styles.demoBtn}
             />
           </Card>
+        </FadeIn>
+
+        <FadeIn delay={160}>
+          <Button
+            label="Sign out"
+            variant="outline"
+            onPress={onLogout}
+            style={styles.logoutBtn}
+          />
         </FadeIn>
       </ScrollView>
     </SafeAreaView>
@@ -294,6 +415,27 @@ const styles = StyleSheet.create({
   },
   infoCard: {
     gap: 4,
+  },
+  linkCard: {
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+  },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+  },
+  linkDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  linkLabel: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.colors.textPrimary,
   },
   infoRow: {
     flexDirection: 'row',
@@ -449,5 +591,8 @@ const styles = StyleSheet.create({
   },
   demoBtn: {
     marginTop: theme.spacing[4],
+  },
+  logoutBtn: {
+    marginTop: theme.spacing[8],
   },
 });

@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
@@ -20,7 +22,9 @@ import { Card } from '../../components/ui/Card';
 import { banks } from '../../data/banks';
 import { offers as localOffers } from '../../data/offers';
 import { distanceMeters, formatDistance } from '../../lib/distance';
+import { resolveEligibility } from '../../lib/offerFilters';
 import { api } from '../../lib/api';
+import { persistRedemption } from '../../lib/dbSync';
 import { DEMO_COORDS, theme } from '../../constants/theme';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -42,6 +46,11 @@ type OfferDetail = {
   matchedCard?: { name: string; tier: string; last4: string };
   estimatedSave?: number;
   distanceMeters?: number;
+  sponsored?: boolean;
+  openNow?: boolean;
+  maxSaving?: number;
+  requiredTier?: 'classic' | 'gold' | 'platinum';
+  conditions?: string;
 };
 
 function normalizeOffer(raw: any): OfferDetail {
@@ -63,6 +72,11 @@ function normalizeOffer(raw: any): OfferDetail {
     matchedCard: raw.matchedCard,
     estimatedSave: raw.estimatedSave,
     distanceMeters: raw.distanceMeters,
+    sponsored: raw.sponsored,
+    openNow: raw.openNow,
+    maxSaving: raw.maxSaving,
+    requiredTier: raw.requiredTier,
+    conditions: raw.conditions,
   };
 }
 
@@ -71,6 +85,9 @@ export default function OfferDetailScreen() {
   const linkedCards = useAppStore((s) => s.linkedCards);
   const uploadedCards = useAppStore((s) => s.uploadedCards);
   const redeemOffer = useAppStore((s) => s.redeemOffer);
+  const savedOfferIds = useAppStore((s) => s.savedOfferIds) || [];
+  const toggleSavedOffer = useAppStore((s) => s.toggleSavedOffer);
+  const addNotification = useAppStore((s) => s.addNotification);
   const [offer, setOffer] = useState<OfferDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [distance, setDistance] = useState<number | null>(null);
@@ -110,6 +127,15 @@ export default function OfferDetailScreen() {
     })();
   }, [offer]);
 
+  const eligibility = useMemo(() => {
+    if (!offer) return null;
+    const local = localOffers.find((o) => o.id === offer.id) || {
+      ...offer,
+      requiredTier: offer.requiredTier || 'classic',
+    };
+    return resolveEligibility(local as any, uploadedCards);
+  }, [offer, uploadedCards]);
+
   if (loading) {
     return (
       <SafeAreaView style={styles.safe}>
@@ -134,24 +160,79 @@ export default function OfferDetailScreen() {
     linkedCards.find((c) => c.bankId === offer.bestBankId) ||
     uploadedCards.find((c) => c.bankId === offer.bestBankId);
   const last4 =
-    offer.matchedCard?.last4 || linked?.last4 || '----';
+    (eligibility && 'last4' in eligibility && eligibility.last4) ||
+    offer.matchedCard?.last4 ||
+    linked?.last4 ||
+    '----';
   const savingsApprox =
     offer.estimatedSave ??
     Math.round((offer.sampleAmount * offer.discountPercent) / 100);
+  const maxSaving =
+    offer.maxSaving ?? Math.round(offer.sampleAmount * 0.25);
+  const saved = savedOfferIds.includes(offer.id);
+  const eligibilityColor =
+    eligibility?.status === 'eligible'
+      ? theme.colors.teal
+      : eligibility?.status === 'better_owned'
+        ? theme.colors.gold
+        : theme.colors.red;
 
-  const onRedeem = () => {
-    redeemOffer(offer.id, savingsApprox);
-    Alert.alert(
-      'Show this at checkout',
-      `Present •••• ${last4} and save approx. Rs ${savingsApprox.toLocaleString('en-PK')}.`,
-      [
-        { text: 'Stay here', style: 'cancel' },
-        {
-          text: 'View savings',
-          onPress: () => router.replace('/(tabs)/savings'),
-        },
-      ]
+  const onDirections = () => {
+    const url = PlatformSelectMaps(offer.latitude, offer.longitude, offer.merchantName);
+    Linking.openURL(url).catch(() =>
+      Alert.alert('Could not open maps', 'Directions are unavailable right now.')
     );
+  };
+
+  const onShare = async () => {
+    try {
+      await Share.share({
+        message: `${offer.merchantName}: ${offer.discountPercent}% off nearby. Save about Rs ${savingsApprox.toLocaleString('en-PK')} with your eligible card.`,
+      });
+    } catch {
+      // user cancelled
+    }
+  };
+
+  const onRemind = () => {
+    addNotification({
+      title: `Reminder: ${offer.merchantName}`,
+      body: `${offer.discountPercent}% off is still available nearby. Pay with the eligible card.`,
+      screen: 'offer',
+      offerId: offer.id,
+    });
+    Alert.alert('Reminder saved', 'We added a reminder to your in-app inbox.');
+  };
+
+  const onRedeem = async () => {
+    try {
+      const savedAmount = await persistRedemption({
+        offerId: offer.id,
+        amountSaved: savingsApprox,
+      });
+      const amount = savedAmount.amountSaved ?? savingsApprox;
+      redeemOffer(offer.id, amount, {
+        merchantName: offer.merchantName,
+        transactionAmount: offer.sampleAmount,
+        cardLast4: last4,
+        bankId: offer.bestBankId,
+      });
+      router.push({
+        pathname: '/redemption-confirm',
+        params: {
+          offerId: offer.id,
+          amountSaved: String(amount),
+          transactionAmount: String(offer.sampleAmount),
+          cardLast4: last4,
+          merchantName: offer.merchantName,
+        },
+      });
+    } catch (error: any) {
+      Alert.alert(
+        'Could not save redemption',
+        error?.message || 'Unable to record this redemption. Please try again.'
+      );
+    }
   };
 
   return (
@@ -180,18 +261,53 @@ export default function OfferDetailScreen() {
               </View>
               <Badge label={`${offer.discountPercent}% off`} />
             </View>
+            <View style={styles.badgeRow}>
+              {offer.sponsored ? (
+                <Badge label="Sponsored" color={theme.colors.gold} />
+              ) : null}
+              {offer.openNow !== false ? (
+                <Badge label="Open now" color={theme.colors.teal} />
+              ) : (
+                <Badge label="Closed now" color={theme.colors.textMuted} />
+              )}
+            </View>
           </FadeIn>
         </View>
 
         <FadeIn delay={80} style={styles.body}>
+          {eligibility ? (
+            <>
+              <Text style={styles.label}>ELIGIBILITY</Text>
+              <Card style={[styles.eligibility, { borderColor: eligibilityColor }]}>
+                <View
+                  style={[styles.eligibilityDot, { backgroundColor: eligibilityColor }]}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.eligibilityTitle}>{eligibility.title}</Text>
+                  <Text style={styles.eligibilityBody}>{eligibility.body}</Text>
+                  {eligibility.status === 'not_eligible' ? (
+                    <Pressable onPress={() => router.push('/better-card')}>
+                      <Text style={styles.eligibilityLink}>
+                        See {eligibility.suggestedProduct} →
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </Card>
+            </>
+          ) : null}
+
           <Text style={styles.label}>BEST CARD TO USE</Text>
           <Card style={styles.bestCard}>
             <BankBadge bankId={offer.bestBankId} size={42} />
             <View style={styles.bestText}>
               <Text style={styles.bankName}>
-                {offer.matchedCard?.name || offer.bankName || bank?.name}
+                {(eligibility && 'cardName' in eligibility && eligibility.cardName) ||
+                  offer.matchedCard?.name ||
+                  offer.bankName ||
+                  bank?.name}
               </Text>
-              <Text style={styles.linked}>Linked · •••• {last4}</Text>
+              <Text style={styles.linked}>•••• {last4}</Text>
             </View>
             <View style={styles.checkWrap}>
               <Feather name="check" size={16} color={theme.colors.surface} />
@@ -207,9 +323,14 @@ export default function OfferDetailScreen() {
               <Text style={styles.savingsBold}>
                 Rs {savingsApprox.toLocaleString('en-PK')}
               </Text>{' '}
-              on a Rs {offer.sampleAmount.toLocaleString('en-PK')} purchase
+              on a Rs {offer.sampleAmount.toLocaleString('en-PK')} purchase.
+              Max saving up to Rs {maxSaving.toLocaleString('en-PK')}.
             </Text>
           </View>
+
+          {offer.conditions ? (
+            <Text style={styles.conditions}>Conditions: {offer.conditions}</Text>
+          ) : null}
 
           <View style={styles.map}>
             {[34, 68, 102, 136].map((top) => (
@@ -228,6 +349,18 @@ export default function OfferDetailScreen() {
                 </Text>
               </View>
             </View>
+          </View>
+
+          <View style={styles.actionsRow}>
+            <ActionChip icon="navigation" label="Directions" onPress={onDirections} />
+            <ActionChip
+              icon={saved ? 'bookmark' : 'bookmark'}
+              label={saved ? 'Saved' : 'Save'}
+              onPress={() => toggleSavedOffer(offer.id)}
+              active={saved}
+            />
+            <ActionChip icon="share-2" label="Share" onPress={onShare} />
+            <ActionChip icon="bell" label="Remind" onPress={onRemind} />
           </View>
 
           <View style={styles.infoRow}>
@@ -250,10 +383,43 @@ export default function OfferDetailScreen() {
             </Card>
           </View>
 
-          <Button label="Show at checkout" onPress={onRedeem} />
+          <Button label="Pay with eligible card" onPress={onRedeem} />
         </FadeIn>
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+function PlatformSelectMaps(lat: number, lng: number, label: string) {
+  const q = encodeURIComponent(label);
+  return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&destination_place_id=&travelmode=driving&query=${q}`;
+}
+
+function ActionChip({
+  icon,
+  label,
+  onPress,
+  active,
+}: {
+  icon: keyof typeof Feather.glyphMap;
+  label: string;
+  onPress: () => void;
+  active?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.actionChip, active && styles.actionChipActive]}
+    >
+      <Feather
+        name={icon}
+        size={14}
+        color={active ? theme.colors.navy : theme.colors.textSecondary}
+      />
+      <Text style={[styles.actionLabel, active && styles.actionLabelActive]}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -323,6 +489,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
   },
+  badgeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+  },
   body: {
     padding: theme.spacing[20],
     gap: theme.spacing[16],
@@ -332,6 +503,34 @@ const styles = StyleSheet.create({
     letterSpacing: 1.2,
     color: theme.colors.textMuted,
     fontWeight: '700',
+  },
+  eligibility: {
+    flexDirection: 'row',
+    gap: 10,
+    borderWidth: 1.5,
+    alignItems: 'flex-start',
+  },
+  eligibilityDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: 5,
+  },
+  eligibilityTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: theme.colors.textPrimary,
+  },
+  eligibilityBody: {
+    marginTop: 4,
+    ...theme.typography.caption,
+    lineHeight: 18,
+  },
+  eligibilityLink: {
+    marginTop: 8,
+    fontSize: 13,
+    fontWeight: '700',
+    color: theme.colors.navy,
   },
   bestCard: {
     flexDirection: 'row',
@@ -381,6 +580,10 @@ const styles = StyleSheet.create({
   savingsBold: {
     fontWeight: '800',
     color: theme.colors.navy,
+  },
+  conditions: {
+    ...theme.typography.caption,
+    lineHeight: 18,
   },
   map: {
     height: 168,
@@ -433,6 +636,32 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: theme.colors.textPrimary,
   },
+  actionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  actionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  actionChipActive: {
+    backgroundColor: theme.colors.softBlue,
+    borderColor: theme.colors.navy,
+  },
+  actionLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
+  },
+  actionLabelActive: { color: theme.colors.navy },
   infoRow: {
     flexDirection: 'row',
     gap: theme.spacing[8],

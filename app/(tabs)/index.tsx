@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Pressable,
   StyleSheet,
@@ -66,10 +67,14 @@ export default function HomeScreen() {
   const savingsTotal = useAppStore((s) => s.savingsTotal);
   const redemptionDisplayCount = useAppStore((s) => s.redemptionDisplayCount);
   const monthlyTrendPercent = useAppStore((s) => s.monthlyTrendPercent);
+  const notifications = useAppStore((s) => s.notifications) || [];
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
   const [locationGranted, setLocationGranted] = useState(false);
   const [coords, setCoords] = useState(DEMO_COORDS);
   const [apiOffers, setApiOffers] = useState<OfferWithDistance[] | null>(null);
+  const [loadingOffers, setLoadingOffers] = useState(true);
+  const [offline, setOffline] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -91,20 +96,47 @@ export default function HomeScreen() {
   useFocusEffect(
     useCallback(() => {
       (async () => {
+        setLoadingOffers(true);
         try {
-          const [cards, personalized] = await Promise.all([
+          const [cards, personalized, notes] = await Promise.all([
             api.getUserCards().catch(() => null),
-            api.getPersonalizedOffers(),
+            api.getPersonalizedOffers(null, searchRadiusMeters),
+            api.getNotifications().catch(() => null),
           ]);
           if (Array.isArray(cards)) {
             setUploadedCards(cards);
           }
           setApiOffers((personalized.offers || []).map(mapApiOffer));
+          setOffline(false);
+          if (Array.isArray(notes)) {
+            useAppStore.getState().setNotifications(
+              notes.map((n: any) => ({
+                id: n.id,
+                title: n.title,
+                body: n.body,
+                createdAt: n.createdAt,
+                read: !!n.read,
+                screen: n.screen,
+                offerId: n.offerId,
+              }))
+            );
+          }
+          try {
+            await api.updateLocation({
+              lat: coords.lat,
+              lng: coords.lng,
+            });
+          } catch {
+            // location sync best-effort
+          }
         } catch {
           setApiOffers(null);
+          setOffline(true);
+        } finally {
+          setLoadingOffers(false);
         }
       })();
-    }, [setUploadedCards])
+    }, [coords.lat, coords.lng, searchRadiusMeters, setUploadedCards])
   );
 
   const linkedBankIds = useMemo(
@@ -149,21 +181,35 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           <FadeIn>
+            {loadingOffers ? (
+              <ActivityIndicator
+                color={theme.colors.navy}
+                style={{ marginBottom: theme.spacing[12] }}
+              />
+            ) : null}
             <View style={styles.topRow}>
               <View>
                 <Text style={styles.greeting}>{greetingLabel()}</Text>
-                <Text style={styles.hi}>Hi, {currentUser.name}</Text>
+                <Text style={styles.hi}>Hi, {currentUser?.name || 'there'}</Text>
               </View>
               <Pressable
                 style={styles.bell}
-                onPress={() => router.push('/(tabs)/profile')}
+                onPress={() => router.push('/notifications')}
+                accessibilityRole="button"
+                accessibilityLabel="Open notifications"
               >
                 <Feather
                   name="bell"
                   size={20}
                   color={theme.colors.textPrimary}
                 />
-                <View style={styles.bellDot} />
+                {unreadCount > 0 ? (
+                  <View style={styles.bellBadge}>
+                    <Text style={styles.bellBadgeText}>
+                      {unreadCount > 9 ? '9+' : String(unreadCount)}
+                    </Text>
+                  </View>
+                ) : null}
               </Pressable>
             </View>
 
@@ -206,6 +252,30 @@ export default function HomeScreen() {
               </View>
             </Card>
 
+            <View style={styles.insightRow}>
+              <Pressable
+                style={styles.insightChip}
+                onPress={() => router.push('/missed-savings')}
+              >
+                <Feather name="alert-circle" size={14} color={theme.colors.navy} />
+                <Text style={styles.insightText}>Missed savings</Text>
+              </Pressable>
+              <Pressable
+                style={styles.insightChip}
+                onPress={() => router.push('/better-card')}
+              >
+                <Feather name="credit-card" size={14} color={theme.colors.navy} />
+                <Text style={styles.insightText}>Better card</Text>
+              </Pressable>
+              <Pressable
+                style={styles.insightChip}
+                onPress={() => router.push('/filters')}
+              >
+                <Feather name="sliders" size={14} color={theme.colors.navy} />
+                <Text style={styles.insightText}>Filters</Text>
+              </Pressable>
+            </View>
+
             <View style={styles.sectionRow}>
               <Text style={styles.sectionTitle}>Offers near you</Text>
               <Pressable
@@ -232,7 +302,7 @@ export default function HomeScreen() {
                   color={theme.colors.blue}
                 />
                 <Text style={styles.locationHintText}>
-                  Using demo distances — enable location for live results
+                  Enable location for more accurate nearby distances
                 </Text>
               </View>
             )}
@@ -349,6 +419,24 @@ const styles = StyleSheet.create({
     padding: theme.spacing[20],
     paddingBottom: theme.spacing[32],
   },
+  offlineBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: theme.colors.softBlue,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: theme.spacing[12],
+  },
+  offlineText: {
+    flex: 1,
+    ...theme.typography.caption,
+    color: theme.colors.navy,
+    fontWeight: '600',
+  },
   topRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -377,16 +465,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     ...theme.shadow.card,
   },
-  bellDot: {
+  bellBadge: {
     position: 'absolute',
-    top: 11,
-    right: 12,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    top: 8,
+    right: 8,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 3,
     backgroundColor: theme.colors.red,
     borderWidth: 1.5,
     borderColor: theme.colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bellBadgeText: {
+    color: theme.colors.surface,
+    fontSize: 9,
+    fontWeight: '800',
   },
   savingsCard: {
     backgroundColor: theme.colors.navy,
@@ -464,6 +560,28 @@ const styles = StyleSheet.create({
     color: theme.colors.surface,
     fontSize: 11,
     fontWeight: '800',
+  },
+  insightRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: theme.spacing[8],
+  },
+  insightChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: theme.radius.pill,
+  },
+  insightText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: theme.colors.navy,
   },
   sectionRow: {
     flexDirection: 'row',

@@ -12,6 +12,11 @@ export type Offer = {
   validUntil: string;
   minSpend: number;
   area: string;
+  sponsored?: boolean;
+  openNow?: boolean;
+  maxSaving?: number;
+  requiredTier?: 'classic' | 'gold' | 'platinum';
+  conditions?: string;
 };
 
 // Coordinates clustered around Karachi (~24.86, 67.01)
@@ -30,6 +35,11 @@ export const offers: Offer[] = [
     validUntil: 'Aug 31, 2026',
     minSpend: 1000,
     area: 'Gulberg III',
+    sponsored: true,
+    openNow: true,
+    maxSaving: 1500,
+    requiredTier: 'classic',
+    conditions: 'Valid for dine-in. One redemption per day.',
   },
   {
     id: 'urban-sole',
@@ -45,6 +55,11 @@ export const offers: Offer[] = [
     validUntil: 'Aug 31, 2026',
     minSpend: 2000,
     area: 'Gulberg III',
+    sponsored: false,
+    openNow: true,
+    maxSaving: 3000,
+    requiredTier: 'platinum',
+    conditions: 'In-store only. Excludes sale items.',
   },
   {
     id: 'fresh-mart',
@@ -60,6 +75,10 @@ export const offers: Offer[] = [
     validUntil: 'Sep 15, 2026',
     minSpend: 500,
     area: 'Gulberg III',
+    openNow: true,
+    maxSaving: 800,
+    requiredTier: 'classic',
+    conditions: 'Applicable on grocery basket only.',
   },
   {
     id: 'fuel-go',
@@ -75,6 +94,11 @@ export const offers: Offer[] = [
     validUntil: 'Aug 31, 2026',
     minSpend: 1000,
     area: 'Gulberg III',
+    sponsored: true,
+    openNow: true,
+    maxSaving: 1000,
+    requiredTier: 'gold',
+    conditions: 'Credit and debit cards accepted.',
   },
   {
     id: 'book-nook',
@@ -90,6 +114,10 @@ export const offers: Offer[] = [
     validUntil: 'Sep 30, 2026',
     minSpend: 800,
     area: 'Gulberg III',
+    openNow: false,
+    maxSaving: 600,
+    requiredTier: 'classic',
+    conditions: 'Excludes textbooks.',
   },
   {
     id: 'spice-route',
@@ -105,5 +133,9 @@ export const offers: Offer[] = [
     validUntil: 'Aug 31, 2026',
     minSpend: 1500,
     area: 'Gulberg III',
+    openNow: true,
+    maxSaving: 1200,
+    requiredTier: 'gold',
+    conditions: 'Weekday lunch and dinner.',
   },
 ];

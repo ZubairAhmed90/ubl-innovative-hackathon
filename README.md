@@ -53,8 +53,11 @@ npm run start
 ```
 
 API: `http://localhost:3001/api` (Android emulator: `10.0.2.2:3001`; physical device uses Expo LAN host automatically)  
-Override with `EXPO_PUBLIC_API_URL` if needed.  
-Schema: `backend/src/database/schema.sql` · card upload: **bank → Classic/Gold/Platinum → number**.
+Override with `EXPO_PUBLIC_API_URL` (see root `.env.example`) after cPanel deploy.  
+Full route map: `backend/API.md`. cPanel steps: `backend/DEPLOY-CPANEL.md`.  
+Endpoints: health, OTP auth (+ per-user seed), banks/cards, categories, personalized/nearby offers, **radar scan**, notifications, redemptions, savings, user session — see `backend/README.md`.  
+Card upload flow in the app: **bank → Classic/Gold/Platinum → scan or enter number**.  
+Scan uses the camera (needs a native build with `expo-camera`); demo OCR fills fields if camera is unavailable.
 
 ## Android APK (HisaabAI UBL project)
 
@@ -83,11 +86,13 @@ Users get the update on next app open. OTA only applies to **this** project (`hi
 
 ## Demo script (~60 seconds)
 
-1. Login → enter phone → Send OTP  
-2. OTP → enter any 6 digits → Verify  
-3. Search radius → pick 2 km (or custom) → Continue  
-4. Upload card → bank → Classic/Gold/Platinum → card number → Continue  
-5. Explore → Food / Clothes / Spa → tap a personalized offer  
+1. Login → enter phone → **Continue** (saved to **device cache**, no backend)  
+2. Search radius → pick 2 km (or custom) → Continue  
+3. Link / upload card (or keep seeded cards) → Continue  
+4. **Radar** → niche blips from cached/local offers → Open on dashboard  
+5. Home / Explore → offers within your radius  
 6. Offer detail → Show at checkout → View savings  
-7. Settings → manage cards / adjust search radius  
+7. Settings → manage cards / radius / Sign out  
 8. (Optional) Settings → Simulate a nearby purchase → tap notification
+
+> Prototype is **offline-first**. Set `EXPO_PUBLIC_USE_BACKEND=true` later to sync with Nest/cPanel.
