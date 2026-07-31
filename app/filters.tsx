@@ -16,6 +16,8 @@ const SORTS = [
   { id: 'expiring' as const, label: 'Expiring soon' },
 ];
 
+const UBL_BANKS = banks.filter((bank) => bank.id === 'ubl');
+
 export default function FiltersScreen() {
   const filters = useAppStore((s) => s.offerFilters) || {
     sortBy: 'distance' as const,
@@ -29,6 +31,9 @@ export default function FiltersScreen() {
   const interests = useAppStore((s) => s.interests) || [];
   const setInterests = useAppStore((s) => s.setInterests);
   const setSelectedCategory = useAppStore((s) => s.setSelectedCategory);
+
+  // Keep filter bank scoped to UBL only (drop legacy HBL/Meezan/Askari selections)
+  const bankId = filters.bankId === 'ubl' ? 'ubl' : null;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -102,15 +107,15 @@ export default function FiltersScreen() {
         <Text style={styles.section}>Card / bank</Text>
         <View style={styles.chips}>
           <Pressable
-            style={[styles.chip, !filters.bankId && styles.chipActive]}
+            style={[styles.chip, !bankId && styles.chipActive]}
             onPress={() => setOfferFilters({ bankId: null })}
           >
-            <Text style={[styles.chipText, !filters.bankId && styles.chipTextActive]}>
-              Any card
+            <Text style={[styles.chipText, !bankId && styles.chipTextActive]}>
+              Any UBL card
             </Text>
           </Pressable>
-          {banks.map((bank) => {
-            const active = filters.bankId === bank.id;
+          {UBL_BANKS.map((bank) => {
+            const active = bankId === bank.id;
             return (
               <Pressable
                 key={bank.id}
